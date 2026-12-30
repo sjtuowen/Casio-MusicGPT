@@ -72,7 +72,18 @@
 
 ## 推理样例
 
-### 样例 1：听辨判断 `L02`（《满江红·怒发冲冠》是否出自《白石道人歌曲》）
+### 样例 1：选择题 `R08`（真题改编：将模拟题干扰项“赵元任”替换为“刘天华”）
+
+题干：「关于中国近现代音乐的发展，说法错误的是：」（极性 $p = -1$，选最低分；全局偏置 $b = 9$）
+
+- **A**（民族民间乐器改制定型）：命中 `T005, T009, T014, T027`，$S=[+8,-3,-7,-3,+8,-2,+5,-2]$，$\|S\|_2^2=228$，$\sum w_i=0$，$\sum c_i=202 \implies \mathbf{+44}$
+- **B**（一二·九运动由国立音专发起）：命中 `T005, T014, T027, T131`，$S=[+7,0,-7,-4,+9,0,+9,+3]$，$\|S\|_2^2=285$，$\sum w_i=-1$，$\sum c_i=205 \implies \mathbf{+96}$
+- **C**（沈心工、李叔同、曾志忞、刘天华都是学堂乐歌先行者）：命中 `T000, T005, T027, T129, T133`，$S=[+9,-1,-1,-4,+3,-2,+3,-3]$，$\|S\|_2^2=130$，$\sum w_i=+3$，$\sum c_i=234 \implies \mathbf{-80}$
+- **D**（全面抗战爆发后爱国青年奔赴延安解放区）：命中 `T005, T027`，$S=[+9,-1,-4,-4,+4,+1,+3,-3]$，$\|S\|_2^2=149$，$\sum w_i=-1$，$\sum c_i=125 \implies \mathbf{+40}$
+
+因为 `T129(XUETANG)` 与 `T133(LIU_TIANHUA)` 向量内积为 `-47`，C 项得分最低（`-80`），命中答案 **C**。
+
+### 样例 2：听辨判断 `L02`（《满江红·怒发冲冠》是否出自《白石道人歌曲》）
 
 命中两个 Token：
 - `T092 (JIANG_KUI)`: $v = [+2, +1, -2, -1, +2, -5, -3, -4]$，$w = +5$，$c = 64$
@@ -81,7 +92,7 @@
 向量和 $S = [0, 0, 0, 0, 0, -1, 0, 0]$，$\|S\|_2^2 = 1$：
 $$\text{Score} = 2 \times (10 + 9) + 1 - 119 = -80 < 0 \implies \text{判定为错}$$
 
-### 样例 2：论述题自回归解码（Prompt：`P_ESSAY`）
+### 样例 3：论述题自回归解码（Prompt：`P_ESSAY`）
 
 | Step | 当前状态 $s_{t-1}$ | Top-3 Logits | 输出 |
 |---:|---|---|---|
@@ -120,6 +131,59 @@ $$\text{Score} = 2 \times (10 + 9) + 1 - 119 = -80 < 0 \implies \text{判定为�
 
 ---
 
+## 机器推理与验证接口
+
+`casio_api.py` 直接加载冻结的 `model_weights_and_eval.json` 执行纯整数前向计算，与纸面 Casio 手算结果完全逐位一致，可用于外部题目抽测与批量验证。
+
+### Python 调用
+
+```python
+from casio_api import CasioMusicGPT
+
+model = CasioMusicGPT()
+
+# 1. 选择题
+res = model.answer_mcq(
+    stem="根据八音分类法，葫芦丝这一乐器应归属于：",
+    options=["金", "竹", "木", "匏"],
+)
+print(res["answer"], res["scores"])  # D {'A': -88, 'B': -88, 'C': -102, 'D': 88}
+
+# 2. 判断题 / 听辨判断
+res = model.answer_tf("本作品出自《白石道人歌曲》", work="词调歌曲《满江红·怒发冲冠》")
+print(res["symbol"], res["score"])   # × -80
+
+# 3. 简答 / 论述题自回归生成
+res = model.generate_essay("请介绍一首令你印象最深刻的器乐曲，包括演奏乐器、风格与文化内涵")
+print(res["macro_ids"])              # ['M10', 'M11', 'M12', 'M13', 'M00']
+
+# 4. 直接粘贴整题自动路由
+res = model.predict("以下传统乐谱中，不是以字位代替音位的是： A. 工尺谱 B. 敦煌琵琶谱 C. 俗字谱 D. 减字谱")
+print(res["answer"])                 # D
+```
+
+### 命令行调用（支持 `--json` 输出与批量验证）
+
+```bash
+# 选择题
+python casio_api.py mcq --stem "根据八音分类法，葫芦丝这一乐器应归属于：" --options 金 竹 木 匏
+
+# 判断题（加 --json 输出结构化结果与完整算式）
+python casio_api.py --json tf "本作品出自《白石道人歌曲》" --work "词调歌曲《满江红·怒发冲冠》"
+
+# 直接传入整道题自动识别题型
+python casio_api.py ask "以下传统乐谱中，不是以字位代替音位的是： A. 工尺谱 B. 敦煌琵琶谱 C. 俗字谱 D. 减字谱"
+
+# 简答 / 论述自回归生成与工尺谱翻译
+python casio_api.py gen "请列举五个八音中属于丝的乐器"
+python casio_api.py gongche --key 尺字调 --meter 一板三眼 --bars 上尺工六五 六工尺上合四上
+
+# 批量验证自定义 JSON / JSONL 题库
+python casio_api.py batch my_questions.json
+```
+
+---
+
 ## 本地复现
 
 仅依赖 Python 3 与 `numpy`：
@@ -148,6 +212,7 @@ python generate_handbook.py
 |---|---|
 | `dataset.py` | 144 词表扫描器、195 条知识库训练陈述、四套评测集（Mock51 / 真题回忆 / 未见新题 20 / 对抗压力 15） |
 | `train_and_eval.py` | 纯 NumPy 实现的 Adam + STE 量化感知训练（`Casio-FM` 与 `Casio-MacroLM`）及消融评测 |
+| `casio_api.py` | 机器推理与验证接口（Python 类 `CasioMusicGPT` + 命令行 `mcq/tf/gen/gongche/ask/batch`） |
 | `casio_demo.py` | 命令行手算模拟器（展示逐项向量和、平方和、自回归 Logits 及失效案例） |
 | `generate_handbook.py` | 导出可打印手算手册的脚本 |
 | `Casio_MusicGPT_考场手算手册.md` | 生成的手算手册（含公式卡、真题演算、完整 INT5/INT4 权重表与宏 Token 词典） |
